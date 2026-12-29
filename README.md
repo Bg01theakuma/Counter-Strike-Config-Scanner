@@ -8,8 +8,7 @@ Scans CS 1.6 / CS:Source .cfg files and flags lines worth checking.
 4. Paste in the path of the game folder
 
 ## Requirements
-- Python 3 with Tkinter
-- FFmpeg (optional, only for music)
+- Python 3 with Tkinter(tkinter is for the UI)
 
 A flagged line is not proof of malware. A clean result doesn't
 guarantee a file is safe.
