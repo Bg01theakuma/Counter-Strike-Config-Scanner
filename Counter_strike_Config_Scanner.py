@@ -1448,14 +1448,13 @@ FUR = "#f59331"
 
 
 def is_night():
-    """Playful from 9 pm until 7 am, sleepy the rest of the day."""
-    return not 7 <= datetime.now().hour < 21
+    """Playful from 9 pm until 4 am, sleepy the rest of the day."""
+    return not 4 <= datetime.now().hour < 21
 
 
 REST_SECONDS = 120               # night rest between run-arounds
-MAX_RUNS = 6                     # then the cat sleeps until 7 am
 _old_collect = collect_snow
-cat.update(runs=0, next_run=0, running=False, deep=False, until=0)
+cat.update(next_run=0, running=False, deep=False, until=0)
 
 
 def collect_snow(ball):
@@ -1464,6 +1463,26 @@ def collect_snow(ball):
         ball["pawed"] = False
     if not ball.get("pawed"):
         _old_collect(ball)
+
+
+def is_morning():
+    """Calm, awake cat from 8 am until noon."""
+    return 8 <= datetime.now().hour < 12
+
+
+def is_bedtime():
+    """Sound asleep from 4 am until 8 am."""
+    return 4 <= datetime.now().hour < 8
+
+
+def go_to_bed(w):
+    cat["chase"], cat["running"], cat["force"] = 0, False, None
+    if cat["alt"]:                                      # get off the box first
+        cat["mode"] = "down"
+        cat["goal"] = box[0] - 40 if cat["x"] < w / 2 else box[2] + 40
+    else:
+        cat["mode"], cat["goal"], cat["deep"] = "sleep", bed_x(), True
+        cat["timer"] = 10 ** 9
 
 
 def house_x():
@@ -1515,10 +1534,12 @@ def render_cat(pose, frame, face):
             tilt = step * inward if angry else 0
             y = 2 * (ey - 4) + tilt
             rect(ex + step, y, ex + step, y + 2, "#3b1c08")
-    if bob:                                             # move just the head down
-        moved = pic.copy()
-        moved.tk.call(moved, "copy", pic, "-from", 0, 0, 112, 62, "-to", 0, bob,
-                      "-compositingrule", "set")
+    if bob:                                             # move just the head around
+        dx, dy = bob
+        moved = tk.PhotoImage(width=112, height=96)
+        moved.tk.call(moved, "copy", pic, "-from", 0, 58, 112, 96, "-to", 0, 58)
+        moved.tk.call(moved, "copy", pic, "-from", max(-dx, 0), 0, 112 - max(dx, 0), 62,
+                      "-to", max(dx, 0), dy)
         pic = moved
     fancy_frames[key] = pic
     return pic
@@ -1581,7 +1602,10 @@ def draw_cat(h, tick):
         cat["lid"] = 0                                  # wide awake
     else:
         cat["lid"] = 4                                  # sleepy daytime eyes
-    cat["bob"] = (0, 4, 8, 4)[tick // 4 % 4] if mode == "bop" else 0
+    cat["bob"] = 0
+    if mode == "bop":                                   # (sideways, down) around a circle
+        turn = (tick // 5 % 8) * math.pi / 4
+        cat["bob"] = (2 * round(2 * math.cos(turn)), 4 + 2 * round(2 * math.sin(turn)))
     moved = abs(cat["x"] - cat.get("last_x", cat["x"]))
     cat["last_x"] = cat["x"]
     # one full step cycle covers 24 pixels walking, 70 running (matches the paws)
@@ -1796,12 +1820,29 @@ def choose_action(w):
     if time.time() < cat["scared"]:                     # still nervous: keep away
         cat["mode"], cat["timer"] = "sit", 60
         return
+    if is_bedtime():
+        return go_to_bed(w)
     if is_night():
         return night_action(w)
     roll = random.random()
     if not cat["alt"]:
         if roll < 0.18:
             return start_vibe()
+        if is_morning():                                # stroll and sit, rarely nap
+            pick = random.random()
+            if pick < 0.08:
+                cat["mode"], cat["goal"], cat["timer"] = "sleep", bed_x(), 450
+            elif pick < 0.18:
+                start_house()
+            elif pick < 0.55:
+                cat["mode"], cat["goal"] = "walk", random.uniform(60, w - 60)
+            elif pick < 0.70:
+                cat["mode"], cat["timer"] = "sit", random.randint(80, 200)
+            else:
+                _old_choose(w)
+                if cat["mode"] == "sleep":              # only the rare nap above
+                    cat["mode"], cat["goal"] = "walk", random.uniform(60, w - 60)
+            return
         if roll < 0.60:
             cat["mode"], cat["goal"] = "sleep", bed_x()
             cat["timer"] = random.randint(900, 1800)
@@ -1814,18 +1855,14 @@ def choose_action(w):
 
 
 def night_action(w):
-    """Run around, rest 2 minutes, repeat. After 6 runs, sleep until 7 am."""
+    """Run around, rest 2 minutes, repeat until 4 am."""
     now = time.time()
     if cat["alt"]:                                      # come off the box first
         cat["mode"] = "down"
         cat["goal"] = box[0] - 40 if cat["x"] < w / 2 else box[2] + 40
-    elif cat["runs"] >= MAX_RUNS:
-        cat["mode"], cat["goal"], cat["deep"] = "sleep", bed_x(), True
-        cat["timer"] = 10 ** 9
     elif now >= cat["next_run"]:
-        cat["runs"] += 1
         cat["running"] = True
-        start_run(3)
+        start_run(2)
     elif random.random() < 0.2:                         # sometimes something calm
         if random.random() < 0.5:
             start_vibe()
@@ -1872,8 +1909,11 @@ def flee():
 
 
 def cat_step(w, h, tick):
-    if not is_night():
-        cat["runs"], cat["next_run"] = 0, 0             # fresh count for tonight
+    busy = cat["mode"] in ("sleep", "down", "carried", "fall", "pet", "hiss", "flee")
+    if is_bedtime() and not busy and time.time() >= cat["scared"]:
+        go_to_bed(w)                                    # exactly 4 am
+    if not is_night() and not is_bedtime():
+        cat["next_run"] = 0
         if cat["deep"]:
             cat["deep"] = False
             done()                                      # good morning
@@ -1902,8 +1942,8 @@ def cat_step(w, h, tick):
             cat["x"] += cat["v"]
             if gap:
                 cat["face"] = 1 if gap > 0 else -1
-            if mode == "run" and random.random() < 0.02:
-                cat["jump"] = 36                        # zoomie hop
+            if mode == "run" and random.random() < 0.007:
+                cat["jump"] = 28                        # zoomie hop
             if abs(gap) < 8:
                 cat["v"] = 0
                 if mode == "run" and cat["laps"] > 0:
@@ -1933,7 +1973,7 @@ def cat_step(w, h, tick):
                 cat["v"] = 0
                 cat["timer"] -= 1
                 scared = time.time() < cat["scared"]
-                cat["force"] = "sit" if is_night() or scared else "sleep"
+                cat["force"] = "sit" if is_night() or is_morning() or scared else "sleep"
                 if cat["until"] and time.time() >= cat["until"]:
                     cat["timer"] = 0                    # rest is over
             elif cat["alt"]:
