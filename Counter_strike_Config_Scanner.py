@@ -882,7 +882,7 @@ def render_cat(pose, frame, face):
         triangle((x - 8, y - 3), (x - 5, y - 15), (x + 1, y - 7), orange)     # near ear
         triangle((x - 6, y - 6), (x - 5, y - 11), (x - 2, y - 7), pink)
         oval(x + 4, y - 1, 2, 2.6, "#8fd14f")
-        oval(x + 5, y - 1, 0.8 if angry else 1.1, 2.2, ink)
+        oval(x + 4, y - 1, 0.8 if angry else 1.1, 2.2, ink)
         oval(x + 12, y + 1, 1.2, 1, pink)                                      # nose
         for dy in (2, 6):
             line([(x + 8, y + 4), (x + 15, y + dy)], 0.3, white)
@@ -1195,7 +1195,7 @@ def choose_action(w):
 def walk_to(x):
     """Speed up and slow down gently, like a real animal."""
     gap = x - cat["x"]
-    wanted = max(-2.6, min(gap * 0.08, 2.6))
+    wanted = max(-3.1, min(gap * 0.08, 3.1))
     cat["v"] += max(-0.25, min(wanted - cat["v"], 0.25))
     cat["x"] += cat["v"]
     if abs(cat["v"]) > 0.01:
@@ -1528,11 +1528,12 @@ def render_cat(pose, frame, face):
     for ex, ey, inward in eyes:
         if lid:                                         # eyelid with a dark lash line
             top = 2 * (ey - 2) - 2
-            rect(ex - 2, top, ex + 2, top + lid, FUR)
-            rect(ex - 2, top + lid, ex + 2, top + lid + 2, "#2a1420")
+            drop = lid if lid >= 10 else 0
+            rect(ex - 2, top, ex + 2, top + drop, FUR)
+            rect(ex - 2, top + drop, ex + 2, top + drop + 2, "#2a1420")
         for step in range(-2, 3):                       # thin line eyebrow
             tilt = step * inward if angry else 0
-            y = 2 * (ey - 4) + tilt
+            y = 2 * (ey - 5) + tilt
             rect(ex + step, y, ex + step, y + 2, "#3b1c08")
     if bob:                                             # move just the head around
         dx, dy = bob
@@ -1594,14 +1595,7 @@ def sleepy_head():
 def draw_cat(h, tick):
     mode = cat["mode"]
     blink = tick % 100 < 5
-    if mode == "hiss":
-        cat["lid"] = 2
-    elif blink:
-        cat["lid"] = 10
-    elif mode in ("flee", "run", "play", "swipe") or is_night():
-        cat["lid"] = 0                                  # wide awake
-    else:
-        cat["lid"] = 4                                  # sleepy daytime eyes
+    cat["lid"] = 10 if blink and mode != "hiss" else 1   # 1 = open, lid line showing
     cat["bob"] = 0
     if mode == "bop":                                   # (sideways, down) around a circle
         turn = (tick // 5 % 8) * math.pi / 4
@@ -1828,27 +1822,24 @@ def choose_action(w):
     if not cat["alt"]:
         if roll < 0.18:
             return start_vibe()
-        if is_morning():                                # stroll and sit, rarely nap
-            pick = random.random()
-            if pick < 0.08:
-                cat["mode"], cat["goal"], cat["timer"] = "sleep", bed_x(), 450
-            elif pick < 0.18:
-                start_house()
-            elif pick < 0.55:
-                cat["mode"], cat["goal"] = "walk", random.uniform(60, w - 60)
-            elif pick < 0.70:
-                cat["mode"], cat["timer"] = "sit", random.randint(80, 200)
-            else:
-                _old_choose(w)
-                if cat["mode"] == "sleep":              # only the rare nap above
-                    cat["mode"], cat["goal"] = "walk", random.uniform(60, w - 60)
-            return
-        if roll < 0.60:
+        nap = 0.06 if is_morning() else 0.18            # a few more naps later on
+        pick = random.random()
+        if pick < nap:
             cat["mode"], cat["goal"] = "sleep", bed_x()
-            cat["timer"] = random.randint(900, 1800)
-            return
-        if roll < 0.78:
-            return start_house()
+            cat["timer"] = random.randint(350, 700)
+        elif pick < nap + 0.08:
+            start_house()
+        elif pick < nap + 0.36:
+            cat["mode"], cat["goal"] = "walk", random.uniform(60, w - 60)
+        elif pick < nap + 0.48:
+            cat["mode"], cat["timer"] = "sit", random.randint(50, 130)
+        elif pick < nap + 0.60:
+            start_snow_game(random.randint(2, 4))
+        else:
+            _old_choose(w)
+            if cat["mode"] == "sleep":
+                cat["mode"], cat["goal"] = "walk", random.uniform(60, w - 60)
+        return
     _old_choose(w)
     if cat["mode"] == "sleep" and not cat["alt"]:
         cat["goal"] = bed_x()
@@ -1863,14 +1854,56 @@ def night_action(w):
     elif now >= cat["next_run"]:
         cat["running"] = True
         start_run(2)
-    elif random.random() < 0.2:                         # sometimes something calm
-        if random.random() < 0.5:
+    else:                                               # excited between run-arounds
+        pick = random.random()
+        if pick < 0.55:
+            start_snow_game(random.randint(4, 9))
+        elif pick < 0.67:
             start_vibe()
-        else:
+        elif pick < 0.80:
             cat["mode"], cat["goal"] = "walk", random.uniform(60, w - 60)
-    else:                                               # sit in the cat house
-        start_house()
-        cat["until"] = cat["next_run"]
+        else:                                           # short breather in the cat house
+            start_house()
+            cat["until"] = min(cat["next_run"], now + 25)
+
+
+def start_snow_game(hits):
+    """Make a snowball (or find one on the ground), then bat it around."""
+    floor = canvas.winfo_height() - 12
+    ready_balls = [b for b in balls if b is not held and b["y"] + b["r"] > floor]
+    cat["chase"], cat["v"], cat["chase_ticks"] = hits, 0, 0
+    if ready_balls and (len(balls) >= 6 or random.random() < 0.4):
+        cat["toy"] = random.choice(ready_balls)
+        cat["mode"], cat["target"] = "play", cat["toy"]
+    else:
+        cat["toy"] = None
+        cat["mode"], cat["timer"] = "make", 50
+
+
+def chase_ball(w, h):
+    """Run to wherever the snowball went, then swipe once it settles."""
+    ball = cat["target"]
+    cat["chase_ticks"] = cat.get("chase_ticks", 0) + 1
+    up_high = ball in balls and ball["y"] + ball["r"] < h - 60 and abs(ball["vy"]) < 1
+    if ball not in balls or ball is held or up_high or cat["chase_ticks"] > 330:
+        cat["chase"] = 0                                # lost it, do something else
+        done()
+        return
+    side = 1 if ball["x"] >= cat["x"] else -1
+    reach = ball["r"] + 40
+    if not 40 <= ball["x"] - side * reach <= w - 40:
+        side = -side                                    # ball is by a wall
+    stand = ball["x"] - side * reach
+    gap = stand - cat["x"]
+    wanted = max(-7, min(gap * 0.18, 7))
+    cat["v"] += max(-0.7, min(wanted - cat["v"], 0.7))
+    cat["x"] += cat["v"]
+    if abs(cat["v"]) > 0.05:
+        cat["face"] = 1 if cat["v"] > 0 else -1
+    settled = ball["y"] + ball["r"] > h - 30 and abs(ball["vx"]) < 3
+    if abs(gap) < 14 and settled:
+        cat["mode"], cat["timer"], cat["v"], cat["face"] = "swipe", 0, 0, side
+        cat["chase_ticks"] = 0
 
 
 def done():
@@ -1923,7 +1956,7 @@ def cat_step(w, h, tick):
         cat["target"]["pawed"] = True
     mode = cat["mode"]
     asleep_away = mode == "sleep" and abs(cat["x"] - cat["goal"]) >= 6
-    new_modes = ("run", "flee", "bop", "house")
+    new_modes = ("run", "flee", "bop", "house", "play")
     if cat["x"] is None or not (mode in new_modes or asleep_away
                                 or (mode == "hiss" and cat["timer"] <= 1)):
         _old_step(w, h, tick)
@@ -1955,6 +1988,9 @@ def cat_step(w, h, tick):
                     done()
                     if mode == "flee":                  # glares back at the box
                         cat["face"], cat["timer"] = (1 if cat["x"] < w / 2 else -1), 200
+        elif mode == "play":
+            cat["alt"] = 0
+            chase_ball(w, h)
         elif mode == "bop":
             cat["timer"] -= 1
             if cat["timer"] <= 0 or not music_on.get():
