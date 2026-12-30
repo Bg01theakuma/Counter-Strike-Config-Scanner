@@ -11,7 +11,7 @@ Scans CS 1.6 / CS:Source .cfg files and flags lines worth checking.
 - Python 3 with Tkinter(tkinter is for the UI)
 
 #NOTE
-- this python script is only for scanning .cfg files for example like counter strike configs that look sus so it cant scan .exe's etc. but its only made for scanning .cfg's
+- this python script is only for scanning counter strike .cfg files for example like counter strike configs that look sus so it cant scan .exe's etc. but its only made for scanning  counter strike .cfg's.
 
 A flagged line is not proof of malware. A clean result doesn't
 guarantee a file is safe. Please double check the configs your scanning in another scanner website or app if you are not sure about the results
