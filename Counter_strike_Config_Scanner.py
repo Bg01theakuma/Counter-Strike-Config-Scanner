@@ -13,8 +13,13 @@ from tkinter import filedialog
 from pathlib import Path
 from datetime import datetime
 
-SUSPICIOUS = ["rcon_password", "bind ", "alias ", "connect ", "quit"]
-RISKY = ["rcon_password", "connect ", "quit"]
+# RISKY lines show in pink and make the cat hiss
+RISKY = ["rcon_password", "rcon_address", "rcon ", "connect ", "disconnect", "retry",
+         "quit", "exit", "unbindall", "host_writeconfig", "con_logfile"]
+# the rest are only listed so you can check them
+SUSPICIOUS = RISKY + ["bind ", "bindtoggle ", "alias ", "exec ", "password ", "setinfo ",
+                      "con_filter", "incrementvar ", "cl_downloadurl", "cl_allowdownload",
+                      "sv_cheats"]
 STEP, GRAVITY = 4, 0.7
 # Title letters as lines on a 4x6 grid, so snow can follow their exact shape
 LETTERS = {
