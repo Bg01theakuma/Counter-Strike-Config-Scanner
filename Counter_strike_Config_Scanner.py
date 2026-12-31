@@ -6,6 +6,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import textwrap
 import threading
 import wave
 import tkinter as tk
@@ -156,7 +157,7 @@ def play_music():
     if not shutil.which("ffplay"):
         return
     finished = player is not None and player.poll() is not None
-    if music_on.get():
+    if music_on.get() and not paused:
         if current is None or finished:
             play_song()
         if player is None:
@@ -368,39 +369,74 @@ def draw_title(mid):
     add_surface(tops, 9)
 
 
+shown = []              # result lines after wrapping
+
+
+def result_rows():
+    return max(int((box[3] - box[1] - 40) / 20), 1)
+
+
 def draw_results():
     canvas.delete("result")
     x1, y1, x2, y2 = box
-    rows = max(int((y2 - y1 - 40) / 20), 1)
     chars = max(int((x2 - x1 - 30) / 9), 10)
-    for row, (text, color) in enumerate(results[scroll:scroll + rows]):
-        canvas.create_text(x1 + 15, y1 + 30 + row * 20, text=text[:chars], anchor="w",
+    shown[:] = [(part, color) for text, color in results
+                for part in textwrap.wrap(text, chars, subsequent_indent="    ") or [""]]
+    for row, (text, color) in enumerate(shown[scroll:scroll + result_rows()]):
+        canvas.create_text(x1 + 15, y1 + 30 + row * 20, text=text, anchor="w",
                            fill=color, tags="result", font=("DejaVu Sans Mono", 11))
     for tag in ("pile", "hat", "ball", "fx"):
         canvas.tag_raise(tag)
 
 
+scanning = False
+
+
+def read_configs(folder, lines_found):
+    """Runs in the background, so it must not touch the window."""
+    try:
+        for file in Path(folder).rglob("*"):
+            if file.suffix.lower() != ".cfg" or not file.is_file():
+                continue
+            try:
+                lines = file.read_text(errors="ignore").splitlines()
+            except OSError:
+                lines_found.append((f"Could not read {file.name}", "#ff9ecb"))
+                continue
+            for number, line in enumerate(lines, start=1):
+                low = line.lower()
+                if any(w in low for w in SUSPICIOUS):
+                    color = "#ff9ecb" if any(w in low for w in RISKY) else "#d6ecff"
+                    lines_found.append((f"{file.name} line {number}: {line.strip()}", color))
+    except OSError as error:
+        lines_found.append((f"Scan stopped early: {error}", "#ff9ecb"))
+
+
 def scan():
-    global scroll
+    global scroll, scanning
+    if scanning:
+        return
     folder = filedialog.askdirectory()
     if not folder:
         return
-    results.clear()
-    found, scroll = 0, 0
-    for file in Path(folder).rglob("*.cfg"):
-        try:
-            lines = file.read_text(errors="ignore").splitlines()
-        except OSError:
-            results.append((f"Could not read {file.name}", "#ff9ecb"))
-            continue
-        for number, line in enumerate(lines, start=1):
-            low = line.lower()
-            if any(w in low for w in SUSPICIOUS):
-                color = "#ff9ecb" if any(w in low for w in RISKY) else "#d6ecff"
-                results.append((f"{file.name} line {number}: {line.strip()}", color))
-                found += 1
-    results.append((f"Done. {found} lines to check.", "#9dffd0"))
-    if any(color == "#ff9ecb" and " line " in text for text, color in results):
+    scanning, scroll = True, 0
+    results[:] = [("Scanning...", "#d6ecff")]
+    draw_results()
+    lines_found = []
+    worker = threading.Thread(target=read_configs, args=(folder, lines_found), daemon=True)
+    worker.start()
+    finish_scan(worker, lines_found)
+
+
+def finish_scan(worker, lines_found):
+    global scanning
+    if worker.is_alive():
+        window.after(100, finish_scan, worker, lines_found)
+        return
+    scanning = False
+    found = sum(" line " in text for text, _ in lines_found)
+    results[:] = lines_found + [(f"Done. {found} lines to check.", "#9dffd0")]
+    if any(color == "#ff9ecb" and " line " in text for text, color in lines_found):
         hiss()
     draw_results()
 
@@ -541,7 +577,7 @@ def split(event):
 def wheel(event):
     global scroll
     step = -3 if event.num == 4 or event.delta > 0 else 3
-    scroll = max(0, min(scroll + step, len(results) - 5))
+    scroll = max(0, min(scroll + step, len(shown) - result_rows()))
     draw_results()
 
 
@@ -831,6 +867,12 @@ def render_cat(pose, frame, face):
             for i in range(21):
                 oval(ax + (bx - ax) * i / 20, ay + (by - ay) * i / 20, width, width, color)
 
+    def whisker(a, b):              # one unbroken pixel line
+        steps = int(max(abs(b[0] - a[0]), abs(b[1] - a[1]))) or 1
+        for i in range(steps + 1):
+            dots[round(a[0] + (b[0] - a[0]) * i / steps),
+                 round(a[1] + (b[1] - a[1]) * i / steps)] = white
+
     def triangle(a, b, c, color):
         for y in range(48):
             for x in range(56):
@@ -865,7 +907,7 @@ def render_cat(pose, frame, face):
                 line([(x + side * 7, y - 4), (x + side * 4, y - 4)], 0.35, dark)
 
             for dy in (3, 5):
-                line([(x + side * 7, y + dy), (x + side * 14, y + dy - 1 + side * 0)], 0.3, white)
+                whisker((x + side * 7, y + dy), (x + side * 14, y + dy - 1))
         oval(x, y + 3, 1.4, 1, pink)
         if eyes == "angry":
             oval(x, y + 6, 3, 2.5, ink)
@@ -890,7 +932,7 @@ def render_cat(pose, frame, face):
         oval(x + 4, y - 1, 0.8 if angry else 1.1, 2.2, ink)
         oval(x + 12, y + 1, 1.2, 1, pink)                                      # nose
         for dy in (2, 6):
-            line([(x + 8, y + 4), (x + 15, y + dy)], 0.3, white)
+            whisker((x + 8, y + 4), (x + 15, y + dy))
         if angry:
             line([(x + 1, y - 5), (x + 7, y - 3)], 0.5, ink)
             oval(x + 9, y + 6, 2.6, 2, ink)
@@ -1544,8 +1586,10 @@ def render_cat(pose, frame, face):
         dx, dy = bob
         moved = tk.PhotoImage(width=112, height=96)
         moved.tk.call(moved, "copy", pic, "-from", 0, 58, 112, 96, "-to", 0, 58)
-        moved.tk.call(moved, "copy", pic, "-from", max(-dx, 0), 0, 112 - max(dx, 0), 62,
-                      "-to", max(dx, 0), dy)
+        moved.tk.call(moved, "copy", pic, "-from", 92, 50, 112, 58, "-to", 92, 50)  # tail tip stays
+        for top, bottom, right in ((0, 50, 112), (50, 62, 92)):    # skip the tail corner
+            moved.tk.call(moved, "copy", pic, "-from", max(-dx, 0), top,
+                          min(right, 112 - max(dx, 0)), bottom, "-to", max(dx, 0), top + dy)
         pic = moved
     fancy_frames[key] = pic
     return pic
@@ -1611,7 +1655,7 @@ def draw_cat(h, tick):
     cat["running_gait"] = moved > 4
     cat["stride"] = cat.get("stride", 0) + moved / (70 if moved > 4 else 24)
     fast = mode in ("run", "flee")
-    cat["tail"] = tick // 10 % 8
+    cat["tail"] = 2 if mode == "bop" else tick // 10 % 8     # tail holds still while bopping
     if mode == "bop":
         cat["mode"] = "sit"                             # keep the body still
     _old_draw(h, tick * 2 if fast else tick)
@@ -1801,12 +1845,12 @@ def start_run(laps):
 
 
 def start_vibe():
-    """Bop to music if it is on, otherwise make a snowball and chase it."""
+    """With music: bop or play in the snow. Without music: always play."""
     cat["v"] = 0
-    if music_on.get():
+    if music_on.get() and random.random() < 0.5:    # half bopping, half playing
         cat["mode"], cat["timer"] = "bop", random.randint(150, 300)
     else:
-        cat["mode"], cat["timer"], cat["chase"] = "make", 70, 4
+        start_snow_game(random.randint(2, 5))
 
 
 def start_house():
@@ -2043,6 +2087,81 @@ def cat_release():
         sfx("meow")
         return
     _old_release()
+
+# ---------- music volume slider ----------
+_layout_before_volume = layout
+track = {"path": None, "started": 0, "offset": 0}
+
+
+def start_player(path, offset=0):
+    global player
+    track["path"], track["started"] = path, time.time() - offset
+    player = subprocess.Popen(["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet",
+                               "-ss", str(round(offset, 1)), "-volume", str(VOLUME), str(path)])
+
+
+def pause_music():
+    global player, paused
+    if paused:
+        paused = False
+        start_player(track["path"], track["offset"])
+    elif player and player.poll() is None:
+        track["offset"] = time.time() - track["started"]
+        player.kill()
+        player, paused = None, True
+
+
+def set_volume(event=None):
+    """Restart the song at the same spot with the new loudness."""
+    global VOLUME
+    if volume_slider.get() == VOLUME:
+        return
+    VOLUME = volume_slider.get()
+    if player and player.poll() is None:
+        offset = time.time() - track["started"]
+        player.kill()
+        start_player(track["path"], offset)
+
+
+volume_slider = tk.Scale(window, from_=0, to=100, orient="horizontal", length=104,
+                         label="Volume", bg="#8b6cf0", fg="white", troughcolor="#2a1d57",
+                         highlightthickness=0, bd=0)
+volume_slider.set(VOLUME)
+volume_slider.bind("<ButtonRelease-1>", set_volume)
+volume_slider.bind("<KeyRelease>", set_volume)
+
+
+def layout(event):
+    _layout_before_volume(event)
+    canvas.create_window(event.width - 16, 100, anchor="ne", window=volume_slider)
+
+
+# ---------- snowballs pop after 2 minutes ----------
+SNOWBALL_SECONDS = 120
+_old_add_ball = add_ball
+
+
+def add_ball(x, y, r, vx=0, vy=0):
+    ball = _old_add_ball(x, y, r, vx, vy)
+    ball["born"] = time.time()
+    return ball
+
+
+def expire_balls():
+    """Pop old snowballs exactly like a double-click does."""
+    global held
+    for ball in [b for b in balls if time.time() - b["born"] >= SNOWBALL_SECONDS]:
+        balls.remove(ball)
+        balls.append(ball)          # on top, so the pop hits this one
+        keep = held
+        explode(type("Click", (), {"x": ball["x"], "y": ball["y"]}))
+        if keep is not ball:
+            held = keep             # don't drop a different ball you're holding
+    window.after(500, expire_balls)
+
+
+window.after(500, expire_balls)
+
 
 # ==================== END CAT UPGRADE ====================
 
