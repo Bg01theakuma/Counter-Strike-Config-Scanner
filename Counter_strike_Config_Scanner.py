@@ -21,7 +21,7 @@ RISKY = ["rcon_password", "rcon_address", "rcon ", "connect ", "disconnect", "re
 SUSPICIOUS = RISKY + ["bind ", "bindtoggle ", "alias ", "exec ", "password ", "setinfo ",
                       "con_filter", "incrementvar ", "cl_downloadurl", "cl_allowdownload",
                       "sv_cheats"]
-STEP, GRAVITY = 4, 0.7
+STEP, GRAVITY = 4, 1.0
 # Title letters as lines on a 4x6 grid, so snow can follow their exact shape
 LETTERS = {
     "C": [[(4, 1), (3, 0), (1, 0), (0, 1), (0, 5), (1, 6), (3, 6), (4, 5)]],
